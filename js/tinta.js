@@ -1,15 +1,16 @@
 /* Prueba de tinta: las tres tintas sobre la misma hoja, y lo que Safari entrega del Apple Pencil.
    No guarda nada, no envía nada y no usa el almacenamiento del navegador: lo escrito vive solo en
    esta pestaña y se borra al cerrarla. */
-import { drawStroke, capsules, TOOL_DEF, PAPER_BG, LINE_STEP, MARGIN_X } from './ahora.js?v=2';
-import { Recorrido, drawB, drawC, escalon, fijar, contorno } from './motores.js?v=2';
+import { drawStroke, capsules, TOOL_DEF, PAPER_BG, LINE_STEP, MARGIN_X } from './ahora.js?v=3';
+import { Recorrido, drawB, drawC, escalon, fijar, contorno } from './motores.js?v=3';
 
-const VERSION = 'v2';
+const VERSION = 'v3';
 const $ = id => document.getElementById(id);
 const hoja = $('hoja'), cvP = $('c-papel'), cvT = $('c-tinta'), cvV = $('c-vivo'), pista = $('pista');
 const cP = cvP.getContext('2d', { alpha: false }), cT = cvT.getContext('2d'), cV = cvV.getContext('2d');
 
-const ST = { m: 'B', t: 'pluma', f: 1, lupa: false, strokes: [] };
+/* empieza con la que eligió Andrés: C con suavizado «poco» */
+const ST = { m: 'C', t: 'pluma', f: .7, lupa: false, strokes: [] };
 /* vista: pantalla = mundo × s0 × z + (x, y), en px CSS. La hoja mide 1000 de ancho, como en el Cuaderno */
 const V = { z: 1, x: 12, y: 0 };
 const LUPA = 2.5, LINEA0 = 66;
@@ -19,7 +20,7 @@ let W = 1, H = 1, D = 1, s0 = 1, R = null, act = null, pan = null;
 const DG = {
   hz: 0, ne: 0, nm: 0, dur: 0, co: false, coMax: 0, pred: false, predN: 0, predEv: 0, hover: false,
   ent: 0, med: 0, dec: 0, pMin: 9, pMax: 0, alt: false, azi: false, sep: [], grid: null, otro: '',
-  tot: 0, rep: 0, predOff: 0, borde: null,
+  tot: 0, rep: 0, predOff: 0, predMs: 0, borde: null,
   ms: { A: [], B: [], C: [] }, mx: { A: 0, B: 0, C: 0 }
 };
 
@@ -100,7 +101,7 @@ function pintar() {
   const t0 = performance.now(), s = a.s, q = a.pred;
   limpiar(cV); vista(cV);
   if (ST.m === 'A') drawStroke(cV, q && q.length ? { t: s.t, c: s.c, w: s.w, p: s.pa.concat(q) } : comoHoy(s));
-  else (ST.m === 'B' ? drawB : drawC)(cV, s, { ...opciones(s.z), k: D * s0 * V.z, rec: a.rec, pred: q });
+  else (ST.m === 'B' ? drawB : drawC)(cV, s, { ...opciones(s.z), k: D * s0 * V.z, rec: a.rec, pred: q, vivo: true });
   const dt = performance.now() - t0; a.ms += dt; a.fr++; if (dt > a.max) a.max = dt;
 }
 
@@ -151,7 +152,8 @@ function agregar(e, solo) {
     a.tu = ev.timeStamp; a.ux = ev.clientX; a.uy = ev.clientY;
     medirMuestra(ev);
     a.s.p.push(p); a.rec.add(p[0], p[1], p[2]);
-    a.recent.push([p[0], p[1], ev.timeStamp]); if (a.recent.length > 5) a.recent.shift();
+    a.recent.push([p[0], p[1], ev.timeStamp]);
+    while (a.recent.length > 5 && (ev.timeStamp - a.recent[0][2] > 45 || a.recent.length > 64)) a.recent.shift();
   }
   /* en cuanto se sabe en qué rejilla llega la posición, la curva la tiene en cuenta */
   if (a.g == null && a.pen) {
@@ -159,36 +161,79 @@ function agregar(e, solo) {
     if (g != null) { a.g = g; a.s.q = g / (s0 * V.z); if (g && !a.rec.q) a.rec._tol(a.s.q); }
   }
 }
-/* predicción: el pedacito que viene, para que la tinta vaya pegada a la punta (como el Cuaderno) */
+/* predicción: el pedacito que viene, para que la tinta vaya pegada a la punta. Si Safari lo predice, se
+   usa el suyo. Si no, A hace lo mismo que el Cuaderno de hoy (sigue la recta, un cuadro más o menos) y
+   B y C siguen la curva (curvaQueViene) */
 function prediccion(e) {
   const a = act; a.pred = null;
   const P = a.s.p; if (P.length < 2) return;
-  const L = P[P.length - 1], k = s0 * V.z, r = rect(), Q = [];
+  const L = P[P.length - 1], k = s0 * V.z, r = rect(), hoy = ST.m === 'A';
   const pe = typeof e.getPredictedEvents === 'function' ? e.getPredictedEvents() : null;
-  if (pe && pe.length) {
-    if (e.pointerType === 'pen') { DG.pred = true; DG.predN += pe.length; DG.predEv++; }
+  const saf = !!(pe && pe.length);
+  let Q = [];
+  if (saf) {
+    if (e.pointerType === 'pen') { DG.pred = true; DG.predN += pe.length; DG.predEv++; DG.predMs += Math.max(0, pe[pe.length - 1].timeStamp - e.timeStamp); }
     for (const q of pe) Q.push([(q.clientX - r.left - V.x) / k, (q.clientY - r.top - V.y) / k, q.pressure > 0 ? q.pressure : L[2], L[3]]);
-  } else if (a.recent.length >= 2) {
-    const r0 = a.recent[0], r1 = a.recent[a.recent.length - 1], dt = r1[2] - r0[2];
+  } else if (hoy) {
+    const R = a.recent, r0 = R[Math.max(0, R.length - 5)], r1 = R[R.length - 1], dt = r1 ? r1[2] - r0[2] : 0;
     if (dt <= 0) return;
     const hz = Math.max(8, Math.min(30, a.dt * 1.25)), vx = (r1[0] - r0[0]) / dt, vy = (r1[1] - r0[1]) / dt;
     for (const f of [.34, .67, 1]) Q.push([L[0] + vx * hz * f, L[1] + vy * hz * f, L[2], L[3]]);
-  }
+  } else Q = curvaQueViene(a.recent, L, k);
   if (!Q.length) return;
-  const cap = (pe && pe.length ? 44 : 30) / k; let acc = 0, pv = L; const out = [];
+  const cap = (saf ? 44 : 30) / k; let acc = 0, pv = L; const out = [];
   for (const q of Q) {
     const d = Math.hypot(q[0] - pv[0], q[1] - pv[1]);
     if (acc + d > cap) { const t = (cap - acc) / (d || 1); if (t > 0) out.push([pv[0] + (q[0] - pv[0]) * t, pv[1] + (q[1] - pv[1]) * t, q[2], q[3]]); break; }
     acc += d; out.push(q); pv = q;
   }
-  /* si lo predicho tuerce más de 40° respecto de hacia dónde iba la punta, se descarta: así no salen
-     ganchos que luego desaparecen (Microsoft hace algo parecido con 35°) */
-  if (out.length && P.length >= 4) {
+  /* si lo que predice Safari tuerce más de 40° respecto de hacia dónde iba la punta, se descarta: así no
+     salen ganchos que luego desaparecen (Microsoft hace algo parecido con 35°). La predicción propia ya
+     sigue la curva, así que a esa no se le aplica */
+  if (saf && !hoy && out.length && P.length >= 4) {
     const B0 = P[P.length - 4], dx = L[0] - B0[0], dy = L[1] - B0[1], E = out[out.length - 1], ex = E[0] - L[0], ey = E[1] - L[1];
     const l1 = Math.hypot(dx, dy), l2 = Math.hypot(ex, ey);
     if (l1 * k > 1.5 && l2 * k > 1 && dx * ex + dy * ey < Math.cos(40 * Math.PI / 180) * l1 * l2) { DG.predOff++; a.pred = null; return; }
   }
   a.pred = out.length ? out : null;
+}
+/* lo que viene, siguiendo la curva: con las muestras de los últimos 33 ms se calcula la velocidad y cuánto
+   va girando la punta, y se sigue ese arco 1,2 cuadros (20 ms a 60 Hz; la pantalla tarda más que eso en
+   mostrar la tinta). En el banco de pruebas, con letra cursiva simulada y la misma distancia, deja la tinta
+   más cerca de la punta que la recta de hoy y se sale la mitad hacia los lados en las vueltas. R: [x, y, hora en ms] */
+function curvaQueViene(R, L, k) {
+  const n = R.length; if (n < 4) return [];
+  const tn = R[n - 1][2];
+  let i0 = n - 1; while (i0 > 0 && tn - R[i0 - 1][2] <= 33) i0--;
+  if (n - i0 < 4) i0 = n - 4;
+  if (tn - R[i0][2] < 6) return [];   /* muestras sin hora distinta: no se puede medir la velocidad */
+  /* mínimos cuadrados: x(u) = a + b·u + c·u², con u en ms antes de la última muestra */
+  const S = [0, 0, 0, 0, 0], X = [0, 0, 0], Y = [0, 0, 0];
+  for (let i = i0; i < n; i++) {
+    const u = R[i][2] - tn; let w = 1;
+    for (let j = 0; j < 5; j++) { S[j] += w; if (j < 3) { X[j] += w * R[i][0]; Y[j] += w * R[i][1]; } w *= u; }
+  }
+  const M = [[S[0], S[1], S[2]], [S[1], S[2], S[3]], [S[2], S[3], S[4]]], cx = resolver3(M, X), cy = resolver3(M, Y);
+  if (!cx || !cy) return [];
+  const vx = cx[1], vy = cy[1], ax = 2 * cx[2], ay = 2 * cy[2], v = Math.hypot(vx, vy);   /* por ms */
+  if (!(v * k * 1000 >= 20)) return [];   /* casi quieta: no hace falta adelantarse */
+  const w = Math.max(-.04, Math.min(.04, (vx * ay - vy * ax) / (v * v))), th = Math.atan2(vy, vx);   /* giro: rad por ms */
+  const at = Math.min(0, (vx * ax + vy * ay) / v);   /* si la punta va frenando (antes de una esquina), se frena igual */
+  const T = Math.max(8, Math.min(22, 1.2 * 1000 / (DG.hz || 60))), out = [];
+  for (const f of [.34, .67, 1]) {
+    const u = T * f, sd = at < 0 && u > -v / at ? -v * v / (2 * at) : v * u + .5 * at * u * u;   /* camino recorrido */
+    const ue = sd / v, recto = Math.abs(w) < 1e-7;
+    const dx = recto ? sd * Math.cos(th) : v / w * (Math.sin(th + w * ue) - Math.sin(th));
+    const dy = recto ? sd * Math.sin(th) : v / w * (Math.cos(th) - Math.cos(th + w * ue));
+    out.push([L[0] + dx, L[1] + dy, L[2], L[3]]);
+  }
+  return out;
+}
+function resolver3(M, b) {   /* sistema de 3 × 3 (regla de Cramer) */
+  const det = m => m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+  const d = det(M); if (!d || !isFinite(d)) return null;
+  const x = [0, 1, 2].map(c => det(M.map((r, i) => r.map((q, j) => j === c ? b[i] : q))) / d);
+  return x.every(isFinite) ? x : null;
 }
 
 function down(e) {
@@ -301,7 +346,7 @@ function mostrar() {
   if (!DG.nm) L.push('Pencil: escribe un trazo con el Pencil para medir' + (DG.otro ? ` (llegó: ${DG.otro})` : ''));
   else {
     const s = DG.dur / 1000, co = typeof PointerEvent !== 'undefined' && 'getCoalescedEvents' in PointerEvent.prototype;
-    L.push(`Pencil: ${Math.round(DG.ne / s)} eventos/s · ${Math.round(DG.nm / s)} muestras/s · agrupados ${DG.co ? 'sí (hasta ' + DG.coMax + ')' : co ? 'no llegan' : 'no existe'} · repetidas ${DG.rep} de ${DG.tot} · predicción ${DG.pred ? 'sí (' + (DG.predN / DG.predEv).toFixed(1) + ', descartada ' + DG.predOff + ')' : 'no'} · hover ${DG.hover ? 'sí' : 'no'}`);
+    L.push(`Pencil: ${Math.round(DG.ne / s)} eventos/s · ${Math.round(DG.nm / s)} muestras/s · agrupados ${DG.co ? 'sí (hasta ' + DG.coMax + ')' : co ? 'no llegan' : 'no existe'} · repetidas ${DG.rep} de ${DG.tot} · predicción de Safari ${DG.pred ? 'sí (' + (DG.predN / DG.predEv).toFixed(1) + ' puntos, ' + Math.round(DG.predMs / DG.predEv) + ' ms, descartada ' + DG.predOff + ')' : 'no (se usa la propia)'} · hover ${DG.hover ? 'sí' : 'no'}`);
     const t = DG.ent + DG.med + DG.dec, g = DG.grid;
     L.push(`Posición: ${pct(DG.ent, t)} enteras · ${pct(DG.med, t)} medios px · ${pct(DG.dec, t)} con decimales · rejilla ${g == null ? '–' : g ? g.toString().replace('.', ',') + ' px' : 'no'} · separación ${med(DG.sep).toFixed(2)} px`);
     const ms = m => DG.ms[m].length ? med(DG.ms[m]).toFixed(1) : '–';

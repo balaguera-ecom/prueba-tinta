@@ -11,23 +11,23 @@
 <meta name="color-scheme" content="light">
 <title>Prueba de tinta</title>
 <!-- ?v= cambia con cada versión (aquí y en los import de js/tinta.js): así Safari no muestra archivos viejos guardados -->
-<link rel="stylesheet" href="css/tinta.css?v=2">
-<script type="module" src="js/tinta.js?v=2"></script>
+<link rel="stylesheet" href="css/tinta.css?v=3">
+<script type="module" src="js/tinta.js?v=3"></script>
 </head>
 <body>
 <header id="barra">
-  <div class="titulo">Prueba de tinta <span class="ver">v2</span></div>
+  <div class="titulo">Prueba de tinta <span class="ver">v3</span></div>
   <div class="grupo" id="motores" role="radiogroup" aria-label="Tinta">
     <button type="button" data-m="A" role="radio" aria-checked="false"><b>A · La de ahora</b><small>la de tu Cuaderno</small></button>
-    <button type="button" data-m="B" role="radio" aria-checked="true"><b>B · Nueva</b><small>curvas lisas</small></button>
-    <button type="button" data-m="C" role="radio" aria-checked="false"><b>C · Nueva fina</b><small>lisa y puntas finas</small></button>
+    <button type="button" data-m="B" role="radio" aria-checked="false"><b>B · Nueva</b><small>curvas lisas</small></button>
+    <button type="button" data-m="C" role="radio" aria-checked="true"><b>C · Nueva fina</b><small>lisa y puntas finas</small></button>
   </div>
   <div class="grupo chico" id="herramientas" role="radiogroup" aria-label="Herramienta">
     <button type="button" data-t="pluma" role="radio" aria-checked="true">Pluma</button>
     <button type="button" data-t="boli" role="radio" aria-checked="false">Bolígrafo</button>
   </div>
-  <label class="suave" id="suave-caja">Suavizado <span id="suave-v">normal</span>
-    <input type="range" id="suave" min="0.6" max="1.6" step="0.1" value="1" aria-label="Suavizado (solo B y C)">
+  <label class="suave" id="suave-caja">Suavizado <span id="suave-v">poco</span>
+    <input type="range" id="suave" min="0.6" max="1.6" step="0.1" value="0.7" aria-label="Suavizado (solo B y C)">
   </label>
   <div class="grupo chico acciones">
     <button type="button" id="lupa" aria-pressed="false">Lupa</button>

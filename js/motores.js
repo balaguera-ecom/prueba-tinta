@@ -506,12 +506,14 @@ export function drawC(c, s, o) {
   const M = muestras(R, o.k), n = M.X.length, L = new Float64Array(n), W = new Float64Array(n), S = new Float64Array(n * 3);
   for (let i = 1; i < n; i++) L[i] = L[i - 1] + hyp(M.X[i] - M.X[i - 1], M.Y[i] - M.Y[i - 1]);
   const tot = L[n - 1];
-  /* las puntas se afinan (más al final que al principio), pero un trazo cortito no se queda en nada */
-  const ts = Math.min(cfg.ts * w, tot * .25), te = Math.min(cfg.te * w, tot * .35);
+  /* las puntas se afinan (más al final que al principio), pero un trazo cortito no se queda en nada.
+     Mientras se escribe (o.vivo), la punta que va con el lápiz no se afina: se afina al levantarlo. Así
+     la tinta llega entera hasta la punta del Pencil, como con una pluma de verdad */
+  const ts = Math.min(cfg.ts * w, tot * .25), te = o.vivo ? 0 : Math.min(cfg.te * w, tot * .35);
   for (let i = 0; i < n; i++) {
     let f = 1;
     if (L[i] < ts) { const t = L[i] / ts; f = Math.min(f, t * (2 - t)); }
-    if (tot - L[i] < te) { const t = (tot - L[i]) / te; f = Math.min(f, 1 - (1 - t) * (1 - t) * (1 - t)); }
+    if (te && tot - L[i] < te) { const t = (tot - L[i]) / te; f = Math.min(f, 1 - (1 - t) * (1 - t) * (1 - t)); }
     W[i] = rad(M.P[i]) * (cfg.min + (1 - cfg.min) * f);
   }
   const Ws = smoothP(M.X, M.Y, W, .8);
