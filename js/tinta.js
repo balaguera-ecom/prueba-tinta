@@ -1,10 +1,10 @@
 /* Prueba de tinta: las tres tintas sobre la misma hoja, y lo que Safari entrega del Apple Pencil.
    No guarda nada, no envía nada y no usa el almacenamiento del navegador: lo escrito vive solo en
    esta pestaña y se borra al cerrarla. */
-import { drawStroke, TOOL_DEF, PAPER_BG, LINE_STEP, MARGIN_X } from './ahora.js';
-import { Recorrido, drawB, drawC, escalon, fijar } from './motores.js';
+import { drawStroke, capsules, TOOL_DEF, PAPER_BG, LINE_STEP, MARGIN_X } from './ahora.js';
+import { Recorrido, drawB, drawC, escalon, fijar, contorno } from './motores.js';
 
-const VERSION = 'v1';
+const VERSION = 'v2';
 const $ = id => document.getElementById(id);
 const hoja = $('hoja'), cvP = $('c-papel'), cvT = $('c-tinta'), cvV = $('c-vivo'), pista = $('pista');
 const cP = cvP.getContext('2d', { alpha: false }), cT = cvT.getContext('2d'), cV = cvV.getContext('2d');
@@ -18,7 +18,8 @@ let W = 1, H = 1, D = 1, s0 = 1, R = null, act = null, pan = null;
 /* ---------- lo que se mide ---------- */
 const DG = {
   hz: 0, ne: 0, nm: 0, dur: 0, co: false, coMax: 0, pred: false, predN: 0, predEv: 0, hover: false,
-  ent: 0, med: 0, dec: 0, pMin: 9, pMax: 0, alt: false, azi: false, sep: [], qCss: 0, otro: '',
+  ent: 0, med: 0, dec: 0, pMin: 9, pMax: 0, alt: false, azi: false, sep: [], grid: null, otro: '',
+  tot: 0, rep: 0, predOff: 0, borde: null,
   ms: { A: [], B: [], C: [] }, mx: { A: 0, B: 0, C: 0 }
 };
 
@@ -52,14 +53,39 @@ function papel() {
 }
 
 /* ---------- las tintas ---------- */
-/* cuánto se puede alejar la curva de donde estuvo el Pencil: 0,6 px si la posición llega con
-   decimales, 0,8 del escalón si llega en píxeles enteros; ventana de 3 px para la dirección (todo en
-   unidades de la hoja). El «Suavizado» escala la tolerancia. */
-const opciones = () => ({ tol: .6 / s0 * ST.f, gk: .825 * ST.f, wc: 3 / s0 });
-const qMundo = () => DG.qCss ? DG.qCss / (s0 * V.z) : 0;
+/* cuánto se puede alejar la curva de donde estuvo el Pencil: 0,6 px de la pantalla si la posición
+   llega con decimales, 0,825 del escalón si llega en escalones; ventana de 3 px para la dirección.
+   Se pasa a unidades de la hoja con el zoom «z» con que se escribió el trazo: con la lupa, la curva
+   sigue al Pencil igual de cerca. z se guarda en cada trazo, así su forma no cambia al alejarse o
+   acercarse después. El «Suavizado» escala la tolerancia. */
+const opciones = (z = 1) => ({ tol: .6 / (s0 * z) * ST.f, gk: .825 * ST.f, wc: 3 / (s0 * z), z, ex: DG.borde && DG.borde.duro ? .25 : 0 });
+/* ¿Safari endurece el borde donde se enciman figuras? (pasa con el lienzo normal, el acelerado). Se
+   pinta un trazo de prueba como la tinta de hoy (cápsulas) y como una sola silueta, y se cuentan los
+   píxeles del borde que quedan suavizados. Si hay muchos menos con cápsulas, la tinta de hoy se ve
+   más dura y algo más gruesa en este iPad, y la nueva se engruesa ¼ de píxel para pesar igual. */
+function probarBorde() {
+  try {
+    const w = 240, h = 120, cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+    const c = cv.getContext('2d'), S = [];
+    for (let x = 10; x <= 230; x++) S.push(x, 60 + 25 * Math.sin(x / 30), 3);
+    const medir = f => {
+      c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, w, h); c.fillStyle = '#000'; c.beginPath(); f(c, S); c.fill();
+      const d = c.getImageData(0, 0, w, h).data; let e = 0;
+      for (let i = 3; i < d.length; i += 4) if (d[i] > 5 && d[i] < 250) e++;
+      return e;
+    };
+    const caps = medir(capsules), sil = medir(contorno);
+    DG.borde = { caps, sil, duro: sil > 0 && caps < sil * .75 };
+  } catch (x) { DG.borde = null; }
+}
+/* ¿en qué rejilla llega la posición del Pencil? 1 = píxeles enteros, 0,5 = medios píxeles, 0 = con
+   decimales, null = aún no se sabe. Se mira en px de la pantalla: así sirve con cualquier zoom. */
+function rejilla(e, m, d) { const t = e + m + d; if (t < 24) return null; if (d > t * .1) return 0; return m > t * .15 ? .5 : 1; }
+/* A recibe los puntos tal cual llegan (como el Cuaderno de hoy); B y C, sin las muestras repetidas */
+const comoHoy = s => s.pa ? { t: s.t, c: s.c, w: s.w, p: s.pa } : s;
 function dibujar(c, s) {
-  if (ST.m === 'A') drawStroke(c, s);
-  else (ST.m === 'B' ? drawB : drawC)(c, s, { ...opciones(), k: D * s0 * V.z, q: s.q });
+  if (ST.m === 'A') drawStroke(c, comoHoy(s));
+  else (ST.m === 'B' ? drawB : drawC)(c, s, { ...opciones(s.z), k: D * s0 * V.z, q: s.q });
 }
 function redibujar() {
   limpiar(cT); vista(cT);
@@ -73,8 +99,8 @@ function pintar() {
   const a = act; if (!a) return;
   const t0 = performance.now(), s = a.s, q = a.pred;
   limpiar(cV); vista(cV);
-  if (ST.m === 'A') drawStroke(cV, q && q.length ? { t: s.t, c: s.c, w: s.w, p: s.p.concat(q) } : s);
-  else (ST.m === 'B' ? drawB : drawC)(cV, s, { ...opciones(), k: D * s0 * V.z, rec: a.rec, pred: q });
+  if (ST.m === 'A') drawStroke(cV, q && q.length ? { t: s.t, c: s.c, w: s.w, p: s.pa.concat(q) } : comoHoy(s));
+  else (ST.m === 'B' ? drawB : drawC)(cV, s, { ...opciones(s.z), k: D * s0 * V.z, rec: a.rec, pred: q });
   const dt = performance.now() - t0; a.ms += dt; a.fr++; if (dt > a.max) a.max = dt;
 }
 
@@ -97,7 +123,7 @@ function medirMuestra(ev) {
   a.t1 = ev.timeStamp; a.nm++;
   if (ev.pointerType !== 'pen') return;
   for (const f of [frac(ev.clientX), frac(ev.clientY)]) {
-    if (f < 1e-4 || f > 1 - 1e-4) DG.ent++; else if (Math.abs(f - .5) < 1e-4) DG.med++; else DG.dec++;
+    if (f < 1e-4 || f > 1 - 1e-4) { DG.ent++; a.ge++; } else if (Math.abs(f - .5) < 1e-4) { DG.med++; a.gm++; } else { DG.dec++; a.gd++; }
   }
   if (ev.pressure > 0) { DG.pMin = Math.min(DG.pMin, ev.pressure); DG.pMax = Math.max(DG.pMax, ev.pressure); }
   if (ev.altitudeAngle != null) DG.alt = true;
@@ -113,11 +139,24 @@ function agregar(e, solo) {
     const l = e.getCoalescedEvents();
     if (l && l.length) { L = l; if (e.pointerType === 'pen') { if (l.length > 1) DG.co = true; DG.coMax = Math.max(DG.coMax, l.length); } }
   }
+  a.ev++;
   for (const ev of L) {
-    medirMuestra(ev);
     const p = punto(ev);
+    a.s.pa.push(p);
+    if (a.cr.length < 3000) a.cr.push([ev.timeStamp, ev.clientX, ev.clientY, ev.pressure || 0, ev.altitudeAngle ?? -1, a.ev]);
+    if (ev.pointerType === 'pen') DG.tot++;
+    /* una muestra que ya había llegado (error 316105 de WebKit: vuelve con su misma hora) no se usa
+       otra vez; si dos muestras distintas caen en el mismo milisegundo, las dos valen */
+    if (ev.timeStamp < a.tu || (ev.timeStamp === a.tu && ev.clientX === a.ux && ev.clientY === a.uy)) { if (ev.pointerType === 'pen') DG.rep++; continue; }
+    a.tu = ev.timeStamp; a.ux = ev.clientX; a.uy = ev.clientY;
+    medirMuestra(ev);
     a.s.p.push(p); a.rec.add(p[0], p[1], p[2]);
     a.recent.push([p[0], p[1], ev.timeStamp]); if (a.recent.length > 5) a.recent.shift();
+  }
+  /* en cuanto se sabe en qué rejilla llega la posición, la curva la tiene en cuenta */
+  if (a.g == null && a.pen) {
+    const g = rejilla(a.ge, a.gm, a.gd);
+    if (g != null) { a.g = g; a.s.q = g / (s0 * V.z); if (g && !a.rec.q) a.rec._tol(a.s.q); }
   }
 }
 /* predicción: el pedacito que viene, para que la tinta vaya pegada a la punta (como el Cuaderno) */
@@ -142,6 +181,13 @@ function prediccion(e) {
     if (acc + d > cap) { const t = (cap - acc) / (d || 1); if (t > 0) out.push([pv[0] + (q[0] - pv[0]) * t, pv[1] + (q[1] - pv[1]) * t, q[2], q[3]]); break; }
     acc += d; out.push(q); pv = q;
   }
+  /* si lo predicho tuerce más de 40° respecto de hacia dónde iba la punta, se descarta: así no salen
+     ganchos que luego desaparecen (Microsoft hace algo parecido con 35°) */
+  if (out.length && P.length >= 4) {
+    const B0 = P[P.length - 4], dx = L[0] - B0[0], dy = L[1] - B0[1], E = out[out.length - 1], ex = E[0] - L[0], ey = E[1] - L[1];
+    const l1 = Math.hypot(dx, dy), l2 = Math.hypot(ex, ey);
+    if (l1 * k > 1.5 && l2 * k > 1 && dx * ex + dy * ey < Math.cos(40 * Math.PI / 180) * l1 * l2) { DG.predOff++; a.pred = null; return; }
+  }
   a.pred = out.length ? out : null;
 }
 
@@ -158,11 +204,12 @@ function down(e) {
   if (act) terminar();
   if (e.pointerType !== 'pen') DG.otro = e.pointerType || 'otro';
   try { cvV.setPointerCapture(e.pointerId); } catch (x) { /* nada */ }
-  const def = TOOL_DEF[ST.t], q = qMundo();
-  const s = { k: 's', t: ST.t, c: def.c, w: def.w, p: [], q };
+  const def = TOOL_DEF[ST.t], g = DG.grid, q = g == null ? undefined : g / (s0 * V.z);
+  const s = { k: 's', t: ST.t, c: def.c, w: def.w, p: [], pa: [], q, z: V.z };
   act = {
-    s, pid: e.pointerId, pen: e.pointerType === 'pen', rec: new Recorrido({ ...opciones(), q }),
-    pred: null, recent: [], dt: 16, lt: e.timeStamp, ne: 0, nm: 0, t0: -1, t1: 0, lx: null, ly: null, ms: 0, fr: 0, max: 0
+    s, pid: e.pointerId, pen: e.pointerType === 'pen', rec: new Recorrido({ ...opciones(V.z), q: q || 0 }),
+    pred: null, recent: [], dt: 16, lt: e.timeStamp, ne: 0, nm: 0, t0: -1, t1: 0, lx: null, ly: null, ms: 0, fr: 0, max: 0,
+    tu: -Infinity, ux: NaN, uy: NaN, ev: 0, cr: [], g: null, ge: 0, gm: 0, gd: 0
   };
   agregar(e, true);
   pista.hidden = true;
@@ -187,12 +234,15 @@ function up(e) {
 function terminar() {
   const a = act; act = null; if (!a) return;
   const s = a.s;
-  fijar(s, a.rec, opciones());
-  /* ¿la posición llegó en escalones? (para los trazos siguientes) */
-  const X = [], Y = [];
-  for (const q of s.p) { const l = X.length - 1; if (l >= 0 && q[0] === X[l] && q[1] === Y[l]) continue; X.push(q[0]); Y.push(q[1]); }
-  const q = X.length >= 16 ? escalon(X, Y, X.length) : 0;
-  if (q) { s.q = q; DG.qCss = q * s0 * V.z; }
+  fijar(s, a.rec, opciones(s.z));
+  s.cr = a.cr; s.rc = rect();
+  /* la rejilla de la posición, para los trazos siguientes (se mira en todas las muestras del Pencil) */
+  if (a.pen) DG.grid = rejilla(DG.ent, DG.med, DG.dec);
+  if (s.q === undefined && !a.pen) {   /* mouse o dedo: se busca el escalón en los puntos */
+    const X = [], Y = [];
+    for (const q of s.p) { const l = X.length - 1; if (l >= 0 && q[0] === X[l] && q[1] === Y[l]) continue; X.push(q[0]); Y.push(q[1]); }
+    if (X.length >= 16) s.q = escalon(X, Y, X.length, s.z);
+  }
   ST.strokes.push(s);
   vista(cT); dibujar(cT, s);
   limpiar(cV);
@@ -251,12 +301,14 @@ function mostrar() {
   if (!DG.nm) L.push('Pencil: escribe un trazo con el Pencil para medir' + (DG.otro ? ` (llegó: ${DG.otro})` : ''));
   else {
     const s = DG.dur / 1000, co = typeof PointerEvent !== 'undefined' && 'getCoalescedEvents' in PointerEvent.prototype;
-    L.push(`Pencil: ${Math.round(DG.ne / s)} eventos/s · ${Math.round(DG.nm / s)} muestras/s · agrupados ${DG.co ? 'sí (hasta ' + DG.coMax + ')' : co ? 'no llegan' : 'no existe'} · predicción ${DG.pred ? 'sí (' + (DG.predN / DG.predEv).toFixed(1) + ')' : 'no'} · hover ${DG.hover ? 'sí' : 'no'}`);
-    const t = DG.ent + DG.med + DG.dec;
-    L.push(`Posición: ${pct(DG.ent, t)} enteras · ${pct(DG.med, t)} medios px · ${pct(DG.dec, t)} con decimales · escalón ${DG.qCss ? DG.qCss.toFixed(2) + ' px' : 'no'} · separación ${med(DG.sep).toFixed(2)} px`);
+    L.push(`Pencil: ${Math.round(DG.ne / s)} eventos/s · ${Math.round(DG.nm / s)} muestras/s · agrupados ${DG.co ? 'sí (hasta ' + DG.coMax + ')' : co ? 'no llegan' : 'no existe'} · repetidas ${DG.rep} de ${DG.tot} · predicción ${DG.pred ? 'sí (' + (DG.predN / DG.predEv).toFixed(1) + ', descartada ' + DG.predOff + ')' : 'no'} · hover ${DG.hover ? 'sí' : 'no'}`);
+    const t = DG.ent + DG.med + DG.dec, g = DG.grid;
+    L.push(`Posición: ${pct(DG.ent, t)} enteras · ${pct(DG.med, t)} medios px · ${pct(DG.dec, t)} con decimales · rejilla ${g == null ? '–' : g ? g.toString().replace('.', ',') + ' px' : 'no'} · separación ${med(DG.sep).toFixed(2)} px`);
     const ms = m => DG.ms[m].length ? med(DG.ms[m]).toFixed(1) : '–';
     L.push(`Presión ${DG.pMax ? DG.pMin.toFixed(2) + '–' + DG.pMax.toFixed(2) : '–'} · inclinación ${DG.alt ? 'sí' : 'no'} · giro ${DG.azi ? 'sí' : 'no'} · dibujo por cuadro (ms): A ${ms('A')} · B ${ms('B')} · C ${ms('C')} · máx ${Math.max(DG.mx.A, DG.mx.B, DG.mx.C).toFixed(1)}`);
   }
+  const bo = DG.borde;
+  L.push(`Borde suavizado: tinta de hoy ${bo ? pct(bo.caps, bo.sil) : '–'} del de la nueva${bo ? (bo.duro ? ' (en este iPad la de hoy se ve más dura)' : '') : ''}`);
   $('datos-txt').textContent = L.join('\n');
 }
 function medirHz() {
@@ -273,8 +325,30 @@ function avisar(txt) {
   const el = $('aviso'); el.textContent = txt; el.hidden = false;
   clearTimeout(avT); avT = setTimeout(() => { el.hidden = true; }, 1800);
 }
+/* los trazos de prueba tal como llegaron del Pencil (para ajustar la tinta con datos reales): hora,
+   posición en la pantalla, presión, inclinación y en qué evento llegó cada muestra. Solo los de esta
+   hoja de prueba, y solo si tocas «Copiar datos». */
+function trazosCrudos() {
+  const out = [], sel = [];
+  let n = 0;
+  for (let i = ST.strokes.length - 1; i >= 0 && n < 1500; i--) { const c = ST.strokes[i].cr; if (c && c.length >= 8) { sel.unshift(ST.strokes[i]); n += c.length; } }
+  if (!sel.length) return '';
+  out.push(`trazos ${sel.length} · s0 ${s0.toFixed(4)} · D ${D}`);
+  for (const s of sel) {
+    const c = s.cr, r = s.rc || { left: 0, top: 0 };
+    let t0 = c[0][0], x0 = c[0][1], y0 = c[0][2], e0 = c[0][5];
+    const L = [`${s.t} z${s.z} r${+r.left.toFixed(3)},${+r.top.toFixed(3)} q${s.q == null ? '?' : +s.q.toFixed(4)} | ${+x0.toFixed(3)},${+y0.toFixed(3)}`];
+    let pt = t0, px = x0, py = y0, pe = e0;
+    for (const m of c) {
+      L.push([Math.round((m[0] - pt) * 10), Math.round((m[1] - px) * 1000), Math.round((m[2] - py) * 1000), Math.round(m[3] * 1000), Math.round(m[4] * 100), m[5] - pe].join(','));
+      pt = m[0]; px = m[1]; py = m[2]; pe = m[5];
+    }
+    out.push(L.join(';'));
+  }
+  return out.join('\n');
+}
 async function copiar() {
-  const txt = $('datos-txt').textContent;
+  const cr = trazosCrudos(), txt = $('datos-txt').textContent + (cr ? '\n--- trazos ---\n' + cr : '');
   try { await navigator.clipboard.writeText(txt); avisar('Datos copiados'); return; } catch (x) { /* sigue abajo */ }
   const t = document.createElement('textarea');
   t.value = txt; t.setAttribute('readonly', ''); t.style.cssText = 'position:fixed;left:0;top:0;opacity:0;-webkit-user-select:text;user-select:text';
@@ -318,4 +392,4 @@ new ResizeObserver(() => {
   const r = hoja.getBoundingClientRect();
   if (Math.floor(r.width) !== W || Math.floor(r.height) !== H || Math.min(window.devicePixelRatio || 1, 2) !== D) inicio();
 }).observe(hoja);
-inicio(); etiquetaSuave(); medirHz();
+probarBorde(); inicio(); etiquetaSuave(); medirHz();

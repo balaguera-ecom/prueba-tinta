@@ -7,8 +7,13 @@
        curva sale lisa. Las curvas se van fijando mientras escribes: lo ya escrito no se mueve.
 
    C · Trazo de pluma: el mismo recorrido de B, pero el grosor sale solo de la presión (sin el
-       ángulo de la plumilla) y las puntas de cada trazo se afinan, como una pluma de gel. */
-import { capsules } from './ahora.js';
+       ángulo de la plumilla) y las puntas de cada trazo se afinan, como una pluma de gel.
+
+   Las dos pintan cada trazo como UNA sola silueta («contorno», abajo) y no como cientos de cápsulas
+   encimadas: Safari suaviza el borde de cada figura por separado y, donde se enciman, suma esos
+   bordes, que quedan duros y escalonados (se ve pixelado, sobre todo en las curvas). Esos bordes
+   duros también hacen que la tinta de hoy se vea un poco más gruesa; para que la nueva pese igual a
+   la vista, se le suma «ex» px de pantalla al radio (la página lo mide en cada iPad). */
 
 /* Math.hypot es muy lento en Safari: con esto el ajuste es ~10 veces más rápido */
 const hyp = (x, y) => Math.sqrt(x * x + y * y);
@@ -16,6 +21,61 @@ const COS_CORNER = Math.cos(70 * Math.PI / 180);   /* giro mayor a 70°: es una 
 /* con escalones, cuánto más se le permite alejarse a la curva de un punto de una tirada y de un punto
    redondeado suelto, comparado con el borde preciso entre dos filas de píxeles */
 const TIRADA = 1.6, IMPRECISO = 1.6;
+
+/* ---------- el trazo como una sola silueta ----------
+   S = [x, y, radio, x, y, radio, …]. La silueta es la misma figura que dejarían círculos unidos por
+   sus tangentes (las cápsulas), pero dibujada de una vez: por el lado de afuera de cada giro, un arco
+   del círculo; por el de adentro, la línea pasa por el centro del círculo (como hace Skia, el motor de
+   Chrome) y la regla de relleno «nonzero» cubre bien los giros cerrados, los rizos y los cruces. Así
+   cada píxel del borde se suaviza una sola vez, como en las apps nativas. */
+const PI = Math.PI, TAU = 2 * PI;
+const ang = a => a > PI ? a - TAU : a <= -PI ? a + TAU : a;
+export function contorno(c, S) {
+  /* fuera los puntos cuyo círculo queda dentro del de al lado (no aportan nada a la silueta) */
+  const X = [], Y = [], Rr = [];
+  for (let i = 0; i < S.length; i += 3) {
+    const x = S[i], y = S[i + 1], r = S[i + 2];
+    let dentro = false;
+    while (X.length) {
+      const j = X.length - 1, d = hyp(x - X[j], y - Y[j]);
+      if (d > Math.abs(r - Rr[j]) + 1e-6) break;
+      if (r <= Rr[j]) { dentro = true; break; }
+      X.pop(); Y.pop(); Rr.pop();
+    }
+    if (!dentro) { X.push(x); Y.push(y); Rr.push(r); }
+  }
+  const n = X.length;
+  if (n === 1) { c.moveTo(X[0] + Rr[0], Y[0]); c.arc(X[0], Y[0], Rr[0], 0, TAU); return; }
+  /* por cada tramo: la dirección y dónde tocan las tangentes a cada lado */
+  const m = n - 1, AL = new Float64Array(m), AR = new Float64Array(m), TH = new Float64Array(m);
+  for (let k = 0; k < m; k++) {
+    const dx = X[k + 1] - X[k], dy = Y[k + 1] - Y[k], th = Math.atan2(dy, dx);
+    const ph = Math.acos(Math.max(-1, Math.min(1, (Rr[k] - Rr[k + 1]) / hyp(dx, dy))));
+    TH[k] = th; AL[k] = th + ph; AR[k] = th - ph;
+  }
+  const at = (i, a) => [X[i] + Rr[i] * Math.cos(a), Y[i] + Rr[i] * Math.sin(a)];
+  /* unión en el punto i entre el ángulo a1 (tramo que llega) y a2 (tramo que sale) de un lado.
+     El arco va siempre con el ángulo bajando; si así fuera el camino largo, ese es el lado de adentro
+     y se pasa por el centro. En un giro de casi 180° decide hacia dónde gira el trazo. */
+  const unir = (i, a1, a2, afuera) => {
+    let d = ang(a2 - a1);
+    if (Math.abs(d) > PI - .05) d = afuera ? -Math.abs(d) : Math.abs(d);
+    if (d < -1e-4) c.arc(X[i], Y[i], Rr[i], a1, a1 + d, true);
+    else if (d > 1e-4) { c.lineTo(X[i], Y[i]); const q = at(i, a2); c.lineTo(q[0], q[1]); }
+  };
+  let q = at(0, AL[0]); c.moveTo(q[0], q[1]);
+  for (let k = 0; k < m; k++) {          /* un lado, de ida */
+    q = at(k + 1, AL[k]); c.lineTo(q[0], q[1]);
+    if (k < m - 1) unir(k + 1, AL[k], AL[k + 1], ang(TH[k + 1] - TH[k]) < 0);
+  }
+  c.arc(X[m], Y[m], Rr[m], AL[m - 1], AR[m - 1], true);   /* punta redonda del final */
+  for (let k = m - 1; k >= 0; k--) {     /* el otro lado, de vuelta */
+    q = at(k, AR[k]); c.lineTo(q[0], q[1]);
+    if (k > 0) unir(k, AR[k], AR[k - 1], ang(TH[k] - TH[k - 1]) > 0);
+  }
+  c.arc(X[0], Y[0], Rr[0], AR[0], AL[0], true);           /* punta redonda del principio */
+  c.closePath();
+}
 
 /* ---------- Bézier cúbica: c = [x0, y0, x1, y1, x2, y2, x3, y3] ---------- */
 function bzAt(c, t, o) {
@@ -75,11 +135,12 @@ function local(X, Y, Wt, i, n, w, side) {
   return l < 1e-9 ? [NaN, NaN, x0, y0] : [dx / l, dy / l, x0 + px, y0 + py];
 }
 /* ¿La posición llega en escalones (píxeles enteros o medios)? Devuelve el tamaño del escalón en
-   unidades de la hoja, o 0. Es la misma prueba de la tinta 1.2.2 del Cuaderno. */
-export function escalon(X, Y, n) {
+   unidades de la hoja, o 0. Es la misma prueba de la tinta 1.2.2 del Cuaderno, pero con el zoom «z»
+   con que se escribió: con la lupa, un píxel de la pantalla es z veces más chico en la hoja. */
+export function escalon(X, Y, n, z = 1) {
   const D = []; 
   for (let i = 1; i < n; i++) {
-    const dx = Math.abs(X[i] - X[i - 1]), dy = Math.abs(Y[i] - Y[i - 1]);
+    const dx = Math.abs(X[i] - X[i - 1]) * z, dy = Math.abs(Y[i] - Y[i - 1]) * z;
     if (dx > .05) D.push(dx);
     if (dy > .05) D.push(dy);
   }
@@ -91,7 +152,7 @@ export function escalon(X, Y, n) {
   if (q < .3) return 0;
   let ok = 0, tot = 0;
   for (let i = 0; i < nd; i++) { const v = D[i], m = Math.round(v / q); if (m > 8) break; tot++; if (m >= 1 && Math.abs(v - m * q) <= .1 + .02 * m) ok++; }
-  return tot >= 12 && ok >= tot * .85 ? q : 0;
+  return tot >= 12 && ok >= tot * .85 ? q / z : 0;
 }
 /* dirección de la cuerda hasta el punto que está a «w» de recorrido (para reconocer esquinas: con
    escalones de un píxel, a 3 px de distancia la cuerda ya no se tuerce más de ~13°) */
@@ -246,7 +307,9 @@ function fitRec(F, a, b, n, t1, t2, out, depth, A0, A3) {
 /* El recorrido de un trazo, ajustado a medida que llegan los puntos (unidades de la hoja).
    o.tol: cuánto se puede alejar la curva de los puntos del Pencil si llegan con decimales;
    o.gk: si llegan en escalones, la tolerancia sube a gk × escalón;
-   o.wc: la ventana mínima para medir la dirección; o.q: escalón ya conocido (de trazos anteriores).
+   o.wc: la ventana mínima para medir la dirección; o.q: escalón ya conocido (de trazos anteriores);
+   o.z: el zoom con que se escribe. tol y wc vienen ya divididos por z: con la lupa la mano se mueve
+   igual sobre el vidrio pero recorre z veces menos hoja, y la curva debe seguirla igual de cerca.
    Una curva se fija cuando ya no le caben los puntos nuevos y hay recorrido de sobra después del
    corte para saber con qué dirección seguir: desde ahí no se mueve más.
 
@@ -259,6 +322,7 @@ export class Recorrido {
   constructor(o) {
     this.o = o; this.X = []; this.Y = []; this.P = []; this.U = []; this.W = []; this.F = []; this.segs = []; this.k = 0; this.t = null; this.a0 = null;
     this.rX = []; this.rY = []; this.rP = []; this.ri = 0;
+    this.vis = []; this.rep = 0;
     this.q = 0; this._tol(o.q || 0);
   }
   _tol(q) {
@@ -269,10 +333,16 @@ export class Recorrido {
   }
   add(x, y, p) {
     const rX = this.rX, rY = this.rY, rP = this.rP, n = rX.length;
+    /* Safari a veces vuelve a entregar muestras que ya habían llegado (error 316105 de WebKit): la
+       tinta retrocedería y haría un rulito. Una muestra idéntica (posición y presión) a una de las
+       últimas 12 no se vuelve a usar. */
+    const G = this.vis;
+    for (let j = G.length - 3; j >= 0; j -= 3) if (G[j] === x && G[j + 1] === y && G[j + 2] === p) { this.rep++; return; }
+    G.push(x, y, p); if (G.length > 36) G.splice(0, 3);
     if (n && x === rX[n - 1] && y === rY[n - 1]) { if (p > rP[n - 1]) rP[n - 1] = p; return; }
     rX.push(x); rY.push(y); rP.push(p);
     /* a los 16, 40 y 100 puntos se mira si la posición llega en escalones */
-    if (!this.q && this.o.auto !== false && (n + 1 === 16 || n + 1 === 40 || n + 1 === 100)) { const q = escalon(rX, rY, n + 1); if (q) this._tol(q); }
+    if (!this.q && this.o.auto !== false && (n + 1 === 16 || n + 1 === 40 || n + 1 === 100)) { const q = escalon(rX, rY, n + 1, this.o.z || 1); if (q) this._tol(q); }
     if (!this.q) { this._put(x, y, p, 1, 1); return; }
     if (n === 0) this._put(x, y, p, 1, IMPRECISO);
     /* con escalones: cada salto se decide cuando ya se conoce el siguiente */
@@ -321,7 +391,7 @@ export class Recorrido {
     if (pred) for (const q of pred) tmp(q[0], q[1], q[2]);
     const N = n + m, out = this.segs.slice();
     if (N - 1 - this.k >= 1) fitRec(this, this.k, N - 1, N, this.t, null, out, 0, this.a0, null);
-    const Ps = smoothP(X, Y, P, 1.5);
+    const Ps = smoothP(X, Y, P, 1.5 / (this.o.z || 1));
     const r = { segs: out, Ps, x: X[0], y: Y[0], p: P[0], n: N };
     if (m) { X.length = n; Y.length = n; P.length = n; this.U.length = n; this.W.length = n; this.F.length = n; }
     return r;
@@ -390,7 +460,9 @@ export function recorridoDe(s, o) {
   if (c && c.key === key && c.n === s.p.length) return c.R;
   const P = s.p, X = [], Y = [];
   for (const q of P) { const l = X.length - 1; if (l >= 0 && q[0] === X[l] && q[1] === Y[l]) continue; X.push(q[0]); Y.push(q[1]); }
-  const R = new Recorrido({ ...o, q: X.length < 16 ? o.q || 0 : escalon(X, Y, X.length), auto: false });
+  /* el escalón que se midió en vivo (en px de la pantalla, sirve con cualquier zoom); si no se sabe, se busca */
+  const q = s.q != null ? s.q : X.length < 16 ? o.q || 0 : escalon(X, Y, X.length, o.z || 1);
+  const R = new Recorrido({ ...o, q, auto: false });
   for (const q of P) R.add(q[0], q[1], q[2]);
   CACHE.set(s, { key, n: P.length, R });
   return R;
@@ -405,18 +477,18 @@ function anchoB(s, p, tx, ty) {
   return s.w * (.72 + .4 * p);
 }
 export function drawB(c, s, o) {
-  const R = (o.rec || recorridoDe(s, o)).curvas(o.pred);
+  const R = (o.rec || recorridoDe(s, o)).curvas(o.pred), ex = (o.ex || 0) / o.k;
   c.save(); c.fillStyle = s.c;
   if (!R.segs.length) {   /* un punto */
-    const r = anchoB(s, R.p ?? .5, 1, 0) / 2;
+    const r = anchoB(s, R.p ?? .5, 1, 0) / 2 + ex;
     c.beginPath(); c.arc(R.x, R.y, r, 0, Math.PI * 2); c.fill(); c.restore(); return;
   }
   const M = muestras(R, o.k), n = M.X.length, S = new Float64Array(n * 3), W = new Float64Array(n);
   for (let i = 0; i < n; i++) W[i] = anchoB(s, M.P[i], M.TX[i], M.TY[i]) / 2;
   /* el grosor cambia suave a lo largo del trazo (en las esquinas la plumilla gira de golpe) */
   const Ws = smoothP(M.X, M.Y, W, 1.2);
-  for (let i = 0; i < n; i++) { S[i * 3] = M.X[i]; S[i * 3 + 1] = M.Y[i]; S[i * 3 + 2] = Ws[i]; }
-  capsules(c, S); c.fill(); c.restore();
+  for (let i = 0; i < n; i++) { S[i * 3] = M.X[i]; S[i * 3 + 1] = M.Y[i]; S[i * 3 + 2] = Ws[i] + ex; }
+  c.beginPath(); contorno(c, S); c.fill(); c.restore();
 }
 
 /* ---------- C · trazo de pluma: el mismo recorrido de B, grosor según la presión y puntas finas ---------- */
@@ -425,11 +497,11 @@ const PC = {
   boli: { k: .95, a: .78, b: .4, ts: .5, te: 1.2, min: .45 }
 };
 export function drawC(c, s, o) {
-  const R = (o.rec || recorridoDe(s, o)).curvas(o.pred);
+  const R = (o.rec || recorridoDe(s, o)).curvas(o.pred), ex = (o.ex || 0) / o.k;
   const cfg = PC[s.t] || PC.boli, w = s.w * cfg.k, rad = p => .5 * w * (cfg.a + cfg.b * p);
   c.save(); c.fillStyle = s.c;
   if (!R.segs.length) {
-    c.beginPath(); c.arc(R.x, R.y, rad(R.p ?? .5) * cfg.min * 1.6, 0, Math.PI * 2); c.fill(); c.restore(); return;
+    c.beginPath(); c.arc(R.x, R.y, rad(R.p ?? .5) * cfg.min * 1.6 + ex, 0, Math.PI * 2); c.fill(); c.restore(); return;
   }
   const M = muestras(R, o.k), n = M.X.length, L = new Float64Array(n), W = new Float64Array(n), S = new Float64Array(n * 3);
   for (let i = 1; i < n; i++) L[i] = L[i - 1] + hyp(M.X[i] - M.X[i - 1], M.Y[i] - M.Y[i - 1]);
@@ -443,6 +515,6 @@ export function drawC(c, s, o) {
     W[i] = rad(M.P[i]) * (cfg.min + (1 - cfg.min) * f);
   }
   const Ws = smoothP(M.X, M.Y, W, .8);
-  for (let i = 0; i < n; i++) { S[i * 3] = M.X[i]; S[i * 3 + 1] = M.Y[i]; S[i * 3 + 2] = Ws[i]; }
-  capsules(c, S); c.fill(); c.restore();
+  for (let i = 0; i < n; i++) { S[i * 3] = M.X[i]; S[i * 3 + 1] = M.Y[i]; S[i * 3 + 2] = Ws[i] + ex; }
+  c.beginPath(); contorno(c, S); c.fill(); c.restore();
 }
