@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<!-- Página de prueba sin datos: no guarda nada, no envía nada (connect-src 'none') y no usa el
+     almacenamiento del navegador. Lo que se escribe aquí se borra al cerrar la pestaña. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light">
+<title>Prueba de tinta</title>
+<link rel="stylesheet" href="css/tinta.css">
+<script type="module" src="js/tinta.js"></script>
+</head>
+<body>
+<header id="barra">
+  <div class="titulo">Prueba de tinta</div>
+  <div class="grupo" id="motores" role="radiogroup" aria-label="Tinta">
+    <button type="button" data-m="A" role="radio" aria-checked="false"><b>A · La de ahora</b><small>la de tu Cuaderno</small></button>
+    <button type="button" data-m="B" role="radio" aria-checked="true"><b>B · Curvas lisas</b><small>curvas suaves</small></button>
+    <button type="button" data-m="C" role="radio" aria-checked="false"><b>C · Trazo de pluma</b><small>suaves y puntas finas</small></button>
+  </div>
+  <div class="grupo chico" id="herramientas" role="radiogroup" aria-label="Herramienta">
+    <button type="button" data-t="pluma" role="radio" aria-checked="true">Pluma</button>
+    <button type="button" data-t="boli" role="radio" aria-checked="false">Bolígrafo</button>
+  </div>
+  <label class="suave" id="suave-caja">Suavizado <span id="suave-v">normal</span>
+    <input type="range" id="suave" min="0.6" max="1.6" step="0.1" value="1" aria-label="Suavizado (solo B y C)">
+  </label>
+  <div class="grupo chico acciones">
+    <button type="button" id="lupa" aria-pressed="false">Lupa</button>
+    <button type="button" id="borrar">Borrar</button>
+  </div>
+</header>
+<main id="hoja">
+  <canvas id="c-papel" aria-hidden="true"></canvas>
+  <canvas id="c-tinta" aria-hidden="true"></canvas>
+  <canvas id="c-vivo" aria-label="Hoja para escribir con el Apple Pencil"></canvas>
+  <div id="pista">Escribe aquí con el Pencil una frase con curvas,<br>por ejemplo: <i>«hola, me gusta escribir en mi cuaderno»</i>.<br>Después toca <b>A</b>, <b>B</b> y <b>C</b> arriba para comparar.</div>
+  <div id="aviso" hidden></div>
+</main>
+<footer id="datos">
+  <pre id="datos-txt">Midiendo la pantalla…</pre>
+  <button type="button" id="copiar">Copiar datos</button>
+</footer>
+<noscript><p class="sin-js">Esta prueba necesita JavaScript.</p></noscript>
+</body>
+</html>
