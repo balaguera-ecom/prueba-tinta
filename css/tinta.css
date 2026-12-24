@@ -16,6 +16,7 @@ body {
   background: #f6f4ee; border-bottom: 1px solid #d9d4c7;
 }
 .titulo { font-weight: 700; font-size: 16px; margin-right: 4px; white-space: nowrap; }
+.titulo .ver { font-weight: 500; color: #8a8f99; margin-left: 2px; }
 .grupo { display: flex; background: #e9e5da; border-radius: 12px; padding: 3px; gap: 3px; }
 .grupo button, #copiar {
   appearance: none; border: 0; border-radius: 9px; background: transparent; color: inherit;

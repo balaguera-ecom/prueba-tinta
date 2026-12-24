@@ -10,12 +10,13 @@
 <meta name="referrer" content="no-referrer">
 <meta name="color-scheme" content="light">
 <title>Prueba de tinta</title>
-<link rel="stylesheet" href="css/tinta.css">
-<script type="module" src="js/tinta.js"></script>
+<!-- ?v= cambia con cada versión (aquí y en los import de js/tinta.js): así Safari no muestra archivos viejos guardados -->
+<link rel="stylesheet" href="css/tinta.css?v=2">
+<script type="module" src="js/tinta.js?v=2"></script>
 </head>
 <body>
 <header id="barra">
-  <div class="titulo">Prueba de tinta</div>
+  <div class="titulo">Prueba de tinta <span class="ver">v2</span></div>
   <div class="grupo" id="motores" role="radiogroup" aria-label="Tinta">
     <button type="button" data-m="A" role="radio" aria-checked="false"><b>A · La de ahora</b><small>la de tu Cuaderno</small></button>
     <button type="button" data-m="B" role="radio" aria-checked="true"><b>B · Nueva</b><small>curvas lisas</small></button>

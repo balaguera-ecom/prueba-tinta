@@ -1,8 +1,8 @@
 /* Prueba de tinta: las tres tintas sobre la misma hoja, y lo que Safari entrega del Apple Pencil.
    No guarda nada, no envía nada y no usa el almacenamiento del navegador: lo escrito vive solo en
    esta pestaña y se borra al cerrarla. */
-import { drawStroke, capsules, TOOL_DEF, PAPER_BG, LINE_STEP, MARGIN_X } from './ahora.js';
-import { Recorrido, drawB, drawC, escalon, fijar, contorno } from './motores.js';
+import { drawStroke, capsules, TOOL_DEF, PAPER_BG, LINE_STEP, MARGIN_X } from './ahora.js?v=2';
+import { Recorrido, drawB, drawC, escalon, fijar, contorno } from './motores.js?v=2';
 
 const VERSION = 'v2';
 const $ = id => document.getElementById(id);
